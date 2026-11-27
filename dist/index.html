@@ -7,6 +7,7 @@
 .room button, .room a { padding:6px 9px; border:0; border-radius:6px; background:#ecf8f4; color:#193d3b; font:inherit; text-decoration:none; cursor:pointer; }
 .room input { width:100%; padding:6px; font:inherit; }
 .hint { max-width:calc(100% - 32px); white-space:normal; width:max-content; text-align:center; }
+#impact-status[hidden], .badge:has(#impact-status:not([hidden])) #state { display:none; }
 #crosshair {
   position:fixed;
   top:45%;
@@ -26,7 +27,7 @@
 #crosshair::after { transform:rotate(90deg); }
 .pointer-visible #crosshair { visibility:hidden; }
 </style></head><body>
-<div class="badge"><strong>Remy</strong><span id="state">Ready to move</span><span id="map-state">Loading West Street…</span></div>
+<div class="badge"><strong>Remy</strong><span id="state">Ready to move</span><span id="map-state">Loading West Street…</span><span id="impact-status" role="status" hidden></span></div>
 <div class="mode" id="pointer">Mouse turn on</div>
 <section class="room" aria-label="Multiplayer room">
   <span id="room-status" role="status">Solo · Q to invite</span>
@@ -37,5 +38,5 @@
   </div>
 </section>
 <div id="crosshair" aria-hidden="true" hidden></div>
-<div class="hint">W Walk · Shift + W Run · S Backward · Shift + S Run backward · A/D Strafe · Move mouse Turn · Space Jump · Left click Punch · Right click Standing kick · Scroll Zoom · Q Pointer and room controls</div>
+<div class="hint">W/A/D Walk · S Backward · Shift + movement Run · Move mouse Turn · Space Jump · Left click Punch · Right click Standing kick · Scroll Zoom · Q Pointer and room controls</div>
 <div class="error" id="error">The 3D model could not load. Please refresh the page.</div><script type="module" src="/scene.js"></script></body></html>

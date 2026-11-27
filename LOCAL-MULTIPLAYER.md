@@ -6,9 +6,11 @@
 
 To play with a friend on the same network, open the **Same network** address printed by the server instead of `localhost`. Create a room there and share **Copy invite** with your friend. Keep the server running for the session. The link needs to point to the same server on both devices.
 
-The two characters share the map and see each other's movement and attack animations. Hit detection, damage, and reactions are outside this build.
+Punches and kicks connect during the striking part of the animation. Head, chest, and stomach hits play their own reactions in both tabs. A kick from behind makes the target stumble forward. Other kicks to the stomach or legs knock the target down, then they stand back up. Hits interrupt attacks and block punches and kicks until the reaction ends. Close the distance and face the other player to land a hit.
 
 
 framingOffset : to adjust character body left or right
 
 crosshair(syle) : to adjust position of crosshair
+
+bodyYawDegrees : for spinning character

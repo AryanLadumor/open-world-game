@@ -2,6 +2,7 @@ import {createReadStream} from 'node:fs';
 import {stat} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {networkInterfaces} from 'node:os';
+import {backHeadHit, knockdown, reactionClips, reactionForHit, reactions, strikes} from './dist/melee.mjs';
 
 const port = Number(process.env.PORT ?? 3000);
 const rooms = new Map();
@@ -11,6 +12,7 @@ const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/scene.js', ['scene.js', 'text/javascript; charset=utf-8']],
+  ['/melee.mjs', ['melee.mjs', 'text/javascript; charset=utf-8']],
   ['/assets/remy.glb', ['assets/remy.glb', 'model/gltf-binary']],
   ['/assets/west_street.glb', ['assets/west_street.glb', 'model/gltf-binary']],
 ]);
@@ -36,9 +38,57 @@ function validState(state) {
   if (!state || !Array.isArray(state.position) || state.position.length !== 3) return false;
   const bounded = value => Number.isFinite(value) && Math.abs(value) < 10_000;
   const validClip = name => typeof name === 'string' && /^[A-Za-z]{1,24}$/.test(name);
-  return state.position.every(bounded) && bounded(state.yaw) && validClip(state.base)
+  const {contact, reactionId} = state;
+  const validContact = contact == null || (
+    Number.isSafeInteger(contact.id) && contact.id > 0 && idPattern.test(contact.target ?? '')
+    && Object.hasOwn(strikes, contact.clip) && Object.hasOwn(reactions, contact.zone)
+    && Number.isFinite(contact.time)
+  );
+  return validContact && (reactionId == null || typeof reactionId === 'string' && reactionId.length <= 64)
+    && state.position.every(bounded) && bounded(state.yaw) && validClip(state.base)
     && bounded(state.baseTime) && (state.overlay === null || validClip(state.overlay))
     && bounded(state.overlayTime);
+}
+
+function registerContact(players, attacker, attackerId, contact, now) {
+  if (!contact || contact.id <= (attacker.contactAck ?? 0)) return;
+  attacker.contactAck = contact.id;
+  const victim = players.get(contact.target);
+  const strike = strikes[contact.clip];
+  if (!victim?.state || victim === attacker || now - victim.seen > 500
+    || now < (attacker.attackLockUntil ?? 0) || reactionClips.includes(attacker.state.base)
+    || now < (victim.knockdownUntil ?? 0) || victim.state.base === knockdown.clip
+    || now - (attacker.lastHit ?? -Infinity) < 230
+    || attacker.attack?.clip !== contact.clip || now - attacker.attack.seen > 450
+    || contact.time < strike.start || contact.time > strike.end) return;
+
+  const [x, y, z] = attacker.state.position;
+  const [targetX, targetY, targetZ] = victim.state.position;
+  const dx = targetX - x;
+  const dz = targetZ - z;
+  const separation = Math.hypot(dx, dz);
+  const facingX = Math.sin(attacker.state.yaw);
+  const facingZ = Math.cos(attacker.state.yaw);
+  if (separation > strike.reach + .22 || Math.abs(targetY - y) > 1.2
+    || dx * facingX + dz * facingZ < -.22) return;
+
+  attacker.lastHit = now;
+  const victimForward = [Math.sin(victim.state.yaw), Math.cos(victim.state.yaw)];
+  const rearImpact = separation > .05
+    && dx * victimForward[0] + dz * victimForward[1] > .5 * separation;
+  const reaction = reactionForHit(contact.zone, contact.clip, rearImpact);
+  victim.attackLockUntil = now + (reaction.durationMs ?? reaction.stun);
+  if (reaction === knockdown) victim.knockdownUntil = victim.attackLockUntil;
+  victim.impact = {
+    id: `${attackerId}:${contact.id}`,
+    zone: contact.zone,
+    strike: contact.clip,
+    rearImpact,
+    time: now,
+    direction: reaction === backHeadHit
+      ? victimForward
+      : separation > .05 ? [dx / separation, dz / separation] : [facingX, facingZ],
+  };
 }
 
 async function sync(request, response, roomId) {
@@ -70,12 +120,24 @@ async function sync(request, response, roomId) {
     const slot = [...players.values()].some(other => other.slot === 1) ? 2 : 1;
     players.set(playerId, player = {slot});
   }
-  player.seen = Date.now();
-  player.state = state;
+  const now = Date.now();
+  player.seen = now;
+  if (state) {
+    const {contact, ...snapshot} = state;
+    player.state = snapshot;
+    const attackClip = state.overlay ?? state.base;
+    if (Object.hasOwn(strikes, attackClip)) player.attack = {clip: attackClip, seen: now};
+    registerContact(players, player, playerId, contact, now);
+  } else {
+    player.state = null;
+  }
   const peers = [...players.entries()]
     .filter(([id, other]) => id !== playerId && other.state)
     .map(([id, other]) => ({id, slot:other.slot, state:other.state}));
-  send(response, 200, {slot:player.slot, count:players.size, peers});
+  const impact = player.impact && (now - player.impact.time < 1400 || now < (player.attackLockUntil ?? 0))
+    ? {...player.impact, age: now - player.impact.time}
+    : null;
+  send(response, 200, {slot:player.slot, count:players.size, peers, impact, contactAck:player.contactAck ?? 0});
 }
 
 createServer(async (request, response) => {
