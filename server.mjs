@@ -14,6 +14,7 @@ const files = new Map([
   ['/scene.js', ['scene.js', 'text/javascript; charset=utf-8']],
   ['/melee.mjs', ['melee.mjs', 'text/javascript; charset=utf-8']],
   ['/assets/remy.glb', ['assets/remy.glb', 'model/gltf-binary']],
+  ['/assets/bentley.glb', ['assets/bentley.glb', 'model/gltf-binary']],
   ['/assets/west_street.glb', ['assets/west_street.glb', 'model/gltf-binary']],
 ]);
 
@@ -39,6 +40,8 @@ function validState(state) {
   const bounded = value => Number.isFinite(value) && Math.abs(value) < 10_000;
   const validClip = name => typeof name === 'string' && /^[A-Za-z]{1,24}$/.test(name);
   const {contact, reactionId} = state;
+  if (state.seat != null && !['RF','LF','RR','LR'].includes(state.seat)) return false;
+  if (state.car != null && !(Array.isArray(state.car) && state.car.length === 5 && state.car.every(bounded))) return false;
   const validContact = contact == null || (
     Number.isSafeInteger(contact.id) && contact.id > 0 && idPattern.test(contact.target ?? '')
     && Object.hasOwn(strikes, contact.clip) && Object.hasOwn(reactions, contact.zone)
@@ -55,7 +58,7 @@ function registerContact(players, attacker, attackerId, contact, now) {
   attacker.contactAck = contact.id;
   const victim = players.get(contact.target);
   const strike = strikes[contact.clip];
-  if (!victim?.state || victim === attacker || now - victim.seen > 500
+  if (!victim?.state || victim === attacker || victim.seat || attacker.seat || now - victim.seen > 500
     || now < (attacker.attackLockUntil ?? 0) || reactionClips.includes(attacker.state.base)
     || now < (victim.knockdownUntil ?? 0) || victim.state.base === knockdown.clip
     || now - (attacker.lastHit ?? -Infinity) < 230
@@ -123,8 +126,18 @@ async function sync(request, response, roomId) {
   const now = Date.now();
   player.seen = now;
   if (state) {
-    const {contact, ...snapshot} = state;
-    player.state = snapshot;
+    const {contact, car, seat, ...snapshot} = state;
+    const previousSeat = player.seat;
+    if (!seat) player.seat = null;
+    else if (!previousSeat && now >= (player.attackLockUntil ?? 0)
+      && ![...players.values()].some(other => other.seat === seat)) {
+      const [x,,z,,speed] = players.car ?? [3.15,0,5.6,0,0];
+      if (Math.abs(speed) < .2 && Math.hypot(state.position[0]-x,state.position[2]-z) < 3)
+        player.seat = seat;
+    }
+    if (previousSeat === 'RF' && car && player.seat === 'RF') players.car = car;
+    if (previousSeat === 'RF' && !player.seat && players.car) players.car[4] = 0;
+    player.state = {...snapshot, seat:player.seat ?? null};
     const attackClip = state.overlay ?? state.base;
     if (Object.hasOwn(strikes, attackClip)) player.attack = {clip: attackClip, seen: now};
     registerContact(players, player, playerId, contact, now);
@@ -137,7 +150,9 @@ async function sync(request, response, roomId) {
   const impact = player.impact && (now - player.impact.time < 1400 || now < (player.attackLockUntil ?? 0))
     ? {...player.impact, age: now - player.impact.time}
     : null;
-  send(response, 200, {slot:player.slot, count:players.size, peers, impact, contactAck:player.contactAck ?? 0});
+  if (players.car && ![...players.values()].some(other => other.seat === 'RF')) players.car[4] = 0;
+  send(response, 200, {slot:player.slot, count:players.size, peers, impact, contactAck:player.contactAck ?? 0,
+    requestedSeat:state?.seat ?? null, seat:player.seat ?? null, car:players.car ?? null});
 }
 
 createServer(async (request, response) => {
