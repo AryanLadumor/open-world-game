@@ -1,0 +1,24 @@
+{
+  "name": "west-street-game",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build": "npm run typecheck && npm run build:client && npm run build:server",
+    "start": "node dist-server/server/server.js"
+  },
+  "dependencies": {
+    "three": "0.187.0",
+    "three-mesh-bvh": "^0.10.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/three": "0.187.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

@@ -1,0 +1,153 @@
+import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { acceleratedRaycast, computeBoundsTree } from 'three-mesh-bvh';
+import { ASSET_PATHS, CAMERA_CONFIG, WORLD_CONFIG } from './config';
+
+type GeometryWithBVH = THREE.BufferGeometry & {
+  computeBoundsTree?: typeof computeBoundsTree;
+};
+
+const DOWN = new THREE.Vector3(0, -1, 0);
+
+export class World {
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly renderer: THREE.WebGLRenderer;
+  readonly colliders: THREE.Mesh[] = [];
+  mapLoaded = false;
+
+  private readonly groundRay = new THREE.Raycaster();
+  private readonly wallRay = new THREE.Raycaster();
+  private readonly probeOrigin = new THREE.Vector3();
+  private readonly stepDir = new THREE.Vector3();
+
+  constructor() {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(WORLD_CONFIG.skyColor);
+    this.scene.fog = new THREE.Fog(WORLD_CONFIG.skyColor, WORLD_CONFIG.fogNear, WORLD_CONFIG.fogFar);
+
+    this.camera = new THREE.PerspectiveCamera(
+      CAMERA_CONFIG.fov,
+      innerWidth / innerHeight,
+      CAMERA_CONFIG.near,
+      CAMERA_CONFIG.far,
+    );
+    this.camera.position.set(0, 2.5, -4);
+
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+      });
+    } catch (error) {
+      console.error(error);
+      this.showError(
+        'This browser cannot start WebGL. Enable hardware acceleration or open the scene in a browser with WebGL support.',
+      );
+      throw error;
+    }
+
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setSize(innerWidth, innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = WORLD_CONFIG.exposure;
+
+    document.body.prepend(this.renderer.domElement);
+    this.renderer.domElement.tabIndex = 0;
+    this.renderer.domElement.style.outline = 'none';
+    this.renderer.domElement.focus({ preventScroll: true });
+
+    this.scene.add(new THREE.HemisphereLight('#f5ffff', '#9bb593', 2.2));
+    const sun = new THREE.DirectionalLight('#fff7df', 3.2);
+    sun.position.set(-4, 8, 5);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(WORLD_CONFIG.shadowMapSize, WORLD_CONFIG.shadowMapSize);
+    sun.shadow.camera.left = -WORLD_CONFIG.shadowBounds;
+    sun.shadow.camera.right = WORLD_CONFIG.shadowBounds;
+    sun.shadow.camera.top = WORLD_CONFIG.shadowBounds;
+    sun.shadow.camera.bottom = -WORLD_CONFIG.shadowBounds;
+    sun.shadow.normalBias = 0.02;
+    this.scene.add(sun);
+
+    // Enable fast BVH raycasting for street collisions and line-of-sight checks.
+    THREE.Mesh.prototype.raycast = acceleratedRaycast;
+    (THREE.BufferGeometry.prototype as GeometryWithBVH).computeBoundsTree = computeBoundsTree;
+  }
+
+  loadStreet(onLoaded: () => void): void {
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(
+      ASSET_PATHS.street,
+      (gltf) => {
+        const street = gltf.scene;
+        street.scale.setScalar(WORLD_CONFIG.streetScale);
+        street.position.set(...WORLD_CONFIG.streetPosition);
+        street.updateMatrixWorld(true);
+
+        const builtGeometries = new Set<THREE.BufferGeometry>();
+        street.traverse((node) => {
+          if (!(node instanceof THREE.Mesh)) return;
+          node.receiveShadow = true;
+          if (!builtGeometries.has(node.geometry)) {
+            (node.geometry as GeometryWithBVH).computeBoundsTree?.();
+            builtGeometries.add(node.geometry);
+          }
+          const materials = Array.isArray(node.material) ? node.material : [node.material];
+          for (const material of materials) {
+            material.side = THREE.DoubleSide;
+          }
+          this.colliders.push(node);
+        });
+
+        this.scene.add(street);
+        this.mapLoaded = true;
+        onLoaded();
+
+        const mapStateEl = document.getElementById('map-state');
+        if (mapStateEl) mapStateEl.textContent = 'West Street';
+      },
+      undefined,
+      (error) => {
+        console.error(error);
+        this.showError('The street map could not load. Please refresh the page.');
+      },
+    );
+  }
+
+  findGroundHeight(x: number, z: number, currentY: number): number | undefined {
+    this.groundRay.set(this.probeOrigin.set(x, currentY + 2, z), DOWN);
+    this.groundRay.far = 4;
+    return this.groundRay
+      .intersectObjects(this.colliders, false)
+      .find((hit) => Math.abs(hit.point.y - currentY) < 0.48)?.point.y;
+  }
+
+  canStepHorizontally(origin: THREE.Vector3, step: THREE.Vector3): boolean {
+    const length = step.length();
+    if (length === 0) return false;
+    this.stepDir.copy(step).normalize();
+    for (const height of [0.35, 1.1]) {
+      this.wallRay.set(this.probeOrigin.set(origin.x, origin.y + height, origin.z), this.stepDir);
+      this.wallRay.far = length + 0.3;
+      if (this.wallRay.intersectObjects(this.colliders, false).length > 0) return false;
+    }
+    return true;
+  }
+
+  showError(message: string): void {
+    const errorEl = document.getElementById('error');
+    if (errorEl) {
+      errorEl.textContent = message;
+      errorEl.style.display = 'grid';
+    }
+  }
+
+  resize(): void {
+    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(innerWidth, innerHeight);
+  }
+}

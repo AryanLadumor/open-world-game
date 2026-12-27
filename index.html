@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Remy | Ground Scene</title>
+  </head>
+  <body>
+    <div class="badge">
+      <strong>Remy</strong>
+      <span id="state">Ready to move</span>
+      <span id="map-state">Loading West Street…</span>
+      <span id="impact-status" role="status" hidden></span>
+    </div>
+
+    <div class="mode" id="pointer">Mouse turn on</div>
+
+    <section class="room" aria-label="Multiplayer room">
+      <span id="room-status" role="status">Solo · Q to invite</span>
+      <div class="room-tools">
+        <button id="room-invite" type="button">Create room</button>
+        <a id="room-second-tab" target="_blank" rel="noopener" hidden>Open second tab</a>
+        <input id="room-link" aria-label="Room invite link" readonly hidden />
+      </div>
+    </section>
+
+    <div id="crosshair" aria-hidden="true" hidden></div>
+    <div id="door-prompt" hidden></div>
+
+    <div class="hint">
+      W/A/D Walk · S Backward · Shift + movement Run · Move mouse Turn · Space Jump · Left click Punch · Right click Standing kick · Scroll Zoom · Q Pointer and room controls
+    </div>
+
+    <div class="error" id="error">The 3D model could not load. Please refresh the page.</div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
