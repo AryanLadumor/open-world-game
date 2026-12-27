@@ -21,6 +21,13 @@ export interface VehiclePeer {
   baseAction: THREE.AnimationAction | null;
 }
 
+export interface DriveControls {
+  forward: boolean;
+  backward: boolean;
+  left: boolean;
+  right: boolean;
+}
+
 type SavedArmPose = Array<[THREE.Bone, THREE.Quaternion]>;
 
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -354,6 +361,7 @@ export class VehicleSystem {
     currentClip: string,
     pointerVisible: boolean,
     canBoard: boolean,
+    interactKeyLabel: string,
     peers: Iterable<VehiclePeer>,
   ): void {
     if (!this.bentley) return;
@@ -383,9 +391,9 @@ export class VehicleSystem {
 
     let hint = '';
     if (!pointerVisible && this.ride && this.isSeated(currentClip) && Math.abs(this.carSpeed) < 0.2 && this.outsideSpot(this.ride.seat)) {
-      hint = 'F · Exit Bentley';
+      hint = `${interactKeyLabel} · Exit Bentley`;
     } else if (this.nearestDoor(playerRoot, canBoard)) {
-      hint = 'F · Enter Bentley';
+      hint = `${interactKeyLabel} · Enter Bentley`;
     }
     if (this.doorPrompt) {
       if (this.doorPrompt.textContent !== hint) this.doorPrompt.textContent = hint;
@@ -393,10 +401,10 @@ export class VehicleSystem {
     }
   }
 
-  private driveBentley(delta: number, keys: ReadonlySet<string>, pointerVisible: boolean): void {
+  private driveBentley(delta: number, controls: DriveControls, pointerVisible: boolean): void {
     if (!this.bentley) return;
-    const throttle = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
-    const steer = Number(keys.has('KeyA')) - Number(keys.has('KeyD'));
+    const throttle = Number(controls.forward) - Number(controls.backward);
+    const steer = Number(controls.left) - Number(controls.right);
     const boarding = this.otherRiders.some(
       (peer) => peer.base === 'EnteringCar' || peer.base === 'ExitingCar',
     );
@@ -445,7 +453,7 @@ export class VehicleSystem {
     localRig: MeleeRig<THREE.Bone> | null,
     baseAction: THREE.AnimationAction | null,
     currentClip: string,
-    keys: ReadonlySet<string>,
+    controls: DriveControls,
     pointerVisible: boolean,
     setGroundY: (y: number) => void,
     clearKeys: () => void,
@@ -453,7 +461,7 @@ export class VehicleSystem {
   ): void {
     if (!this.ride || !this.bentley || !baseAction || !localRig) return;
     if (this.ride.seat === 'RF' && currentClip === 'Driving') {
-      this.driveBentley(delta, keys, pointerVisible);
+      this.driveBentley(delta, controls, pointerVisible);
     }
 
     const progress = THREE.MathUtils.clamp(baseAction.time / baseAction.getClip().duration, 0, 1);

@@ -1,24 +1,25 @@
 import * as THREE from 'three';
 import { CAMERA_CONFIG } from './config';
+import { PROTECTED_KEY, type BindableAction, type SettingsStore } from './settings';
 
 export interface InputCallbacks {
   canTurnPlayer(): boolean;
+  isMenuBlocking(): boolean;
   onMouseTurn(dx: number): void;
   onJump(): void;
-  onMoveKeyDown(code: string, isRepeat: boolean): void;
-  onPrimaryClick(): void;
-  onSecondaryClick(): void;
+  onMoveActionDown(action: BindableAction, isRepeat: boolean): void;
+  onPrimaryAttack(): void;
+  onSecondaryAttack(): void;
   onInteractKey(): void;
   onPointerVisibleChange(visible: boolean): void;
 }
 
-const MOVEMENT_KEYS = new Set([
-  'KeyW',
-  'KeyS',
-  'KeyA',
-  'KeyD',
-  'ShiftLeft',
-  'ShiftRight',
+const MOVEMENT_ACTIONS: ReadonlySet<BindableAction> = new Set([
+  'forward',
+  'backward',
+  'left',
+  'right',
+  'run',
 ]);
 
 export class InputController {
@@ -35,13 +36,22 @@ export class InputController {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
+    private readonly settings: SettingsStore,
     private readonly callbacks: InputCallbacks,
   ) {
     this.bindEvents();
+    this.settings.subscribe(() => {
+      // Clear held codes when bindings change so actions cannot get stuck.
+      this.keys.clear();
+    });
+  }
+
+  isActionHeld(action: BindableAction): boolean {
+    return this.keys.has(this.settings.values.keybindings[action]);
   }
 
   isRunHeld(): boolean {
-    return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    return this.isActionHeld('run');
   }
 
   setPointerVisible(visible: boolean): void {
@@ -79,32 +89,89 @@ export class InputController {
   private applyHorizontalTurn(deltaX: number): void {
     if (!deltaX || !this.callbacks.canTurnPlayer()) return;
     const clamped = THREE.MathUtils.clamp(deltaX, -80, 80);
-    this.callbacks.onMouseTurn(clamped);
+    this.callbacks.onMouseTurn(clamped * this.settings.values.mouseSensitivity);
     this.turnDirection = clamped < 0 ? 1 : -1;
     this.turnAnimUntil = performance.now() + 200;
   }
 
+  private triggerActionDown(code: string, isRepeat: boolean, fromMouse: boolean): boolean {
+    const action = this.settings.findActionForCode(code);
+    if (!action) return false;
+
+    if (action === 'interact') {
+      if (!isRepeat) this.callbacks.onInteractKey();
+      return true;
+    }
+
+    if (action === 'jump') {
+      if (!isRepeat) {
+        this.callbacks.onJump();
+        this.requestPointerLock();
+      }
+      return true;
+    }
+
+    if (action === 'punch') {
+      if (!isRepeat) {
+        if (fromMouse) this.canvas.focus({ preventScroll: true });
+        this.requestPointerLock();
+        this.callbacks.onPrimaryAttack();
+      }
+      return true;
+    }
+
+    if (action === 'kick') {
+      if (!isRepeat) {
+        if (fromMouse) this.canvas.focus({ preventScroll: true });
+        this.requestPointerLock();
+        this.callbacks.onSecondaryAttack();
+      }
+      return true;
+    }
+
+    if (MOVEMENT_ACTIONS.has(action)) {
+      this.keys.add(code);
+      this.callbacks.onMoveActionDown(action, isRepeat);
+      if (!isRepeat) this.requestPointerLock();
+      return true;
+    }
+
+    return false;
+  }
+
   private bindEvents(): void {
     addEventListener('mousemove', (event) => {
+      const { mouseSensitivity, invertMouseY } = this.settings.values;
+      const ySign = invertMouseY ? -1 : 1;
+
       if (this.pointerVisible) {
-        if (this.isOrbitDragging) {
-          this.orbitYaw -= event.movementX * 0.004;
-          this.pitch = THREE.MathUtils.clamp(this.pitch + event.movementY * 0.003, -0.65, 1.1);
+        if (this.isOrbitDragging && !this.callbacks.isMenuBlocking()) {
+          this.orbitYaw -= event.movementX * 0.004 * mouseSensitivity;
+          this.pitch = THREE.MathUtils.clamp(
+            this.pitch + event.movementY * 0.003 * mouseSensitivity * ySign,
+            -0.65,
+            1.1,
+          );
         }
         return;
       }
       this.applyHorizontalTurn(event.movementX);
-      this.pitch = THREE.MathUtils.clamp(this.pitch + event.movementY * 0.002, -0.28, 0.8);
+      this.pitch = THREE.MathUtils.clamp(
+        this.pitch + event.movementY * 0.002 * mouseSensitivity * ySign,
+        -0.28,
+        0.8,
+      );
     });
 
     this.canvas.addEventListener('mousedown', (event) => {
-      if (this.pointerVisible && event.button === 0) {
+      if (this.pointerVisible && !this.callbacks.isMenuBlocking() && event.button === 0) {
         this.isOrbitDragging = true;
       }
     });
 
-    addEventListener('mouseup', () => {
+    addEventListener('mouseup', (event) => {
       this.isOrbitDragging = false;
+      this.keys.delete(`Mouse${event.button}`);
     });
 
     addEventListener('blur', () => {
@@ -115,6 +182,7 @@ export class InputController {
     addEventListener(
       'wheel',
       (event) => {
+        if (this.callbacks.isMenuBlocking()) return;
         if (event.deltaY) {
           event.preventDefault();
           const scaled =
@@ -140,35 +208,17 @@ export class InputController {
     });
 
     addEventListener('keydown', (event) => {
-      if (event.code === 'KeyQ' && !event.repeat) {
+      if (event.code === PROTECTED_KEY && !event.repeat) {
         event.preventDefault();
         this.setPointerVisible(!this.pointerVisible);
         if (!this.pointerVisible) this.requestPointerLock();
         return;
       }
 
-      if (this.pointerVisible) return;
+      if (this.pointerVisible || this.callbacks.isMenuBlocking()) return;
 
-      if (event.code === 'KeyF' && !event.repeat) {
+      if (this.triggerActionDown(event.code, event.repeat, false)) {
         event.preventDefault();
-        this.callbacks.onInteractKey();
-        return;
-      }
-
-      if (event.code === 'Space') {
-        event.preventDefault();
-        if (!event.repeat) {
-          this.callbacks.onJump();
-          this.requestPointerLock();
-        }
-        return;
-      }
-
-      if (MOVEMENT_KEYS.has(event.code)) {
-        event.preventDefault();
-        this.keys.add(event.code);
-        this.callbacks.onMoveKeyDown(event.code, event.repeat);
-        if (!event.repeat) this.requestPointerLock();
       }
     });
 
@@ -181,14 +231,10 @@ export class InputController {
     });
 
     addEventListener('mousedown', (event) => {
-      if (this.pointerVisible || (event.button !== 0 && event.button !== 2)) return;
-      event.preventDefault();
-      this.canvas.focus({ preventScroll: true });
-      this.requestPointerLock();
-      if (event.button === 2) {
-        this.callbacks.onSecondaryClick();
-      } else {
-        this.callbacks.onPrimaryClick();
+      if (this.pointerVisible || this.callbacks.isMenuBlocking()) return;
+      const code = `Mouse${event.button}`;
+      if (this.triggerActionDown(code, false, true)) {
+        event.preventDefault();
       }
     });
 

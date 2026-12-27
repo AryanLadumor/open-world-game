@@ -201,10 +201,10 @@ export class PlayerSystem {
   }
 
   getDesiredLocomotion(): string {
-    const left = this.input.keys.has('KeyA');
-    const right = this.input.keys.has('KeyD');
-    const forward = this.input.keys.has('KeyW');
-    const backward = this.input.keys.has('KeyS');
+    const left = this.input.isActionHeld('left');
+    const right = this.input.isActionHeld('right');
+    const forward = this.input.isActionHeld('forward');
+    const backward = this.input.isActionHeld('backward');
     const running = this.input.isRunHeld();
     const side = left === right ? '' : left ? 'Left' : 'Right';
 
@@ -264,8 +264,8 @@ export class PlayerSystem {
 
   startPunch(beginMelee: (clip: StrikeClip) => void): void {
     const moving =
-      this.input.keys.has('KeyW') !== this.input.keys.has('KeyS') ||
-      this.input.keys.has('KeyA') !== this.input.keys.has('KeyD');
+      this.input.isActionHeld('forward') !== this.input.isActionHeld('backward') ||
+      this.input.isActionHeld('left') !== this.input.isActionHeld('right');
     this.isMovingAttack = moving;
     const pool = (moving ? MOVING_PUNCHES : STANDING_PUNCHES).filter(
       (name) => name !== this.activeAttackClip,
@@ -291,7 +291,14 @@ export class PlayerSystem {
   }
 
   startKick(beginMelee: (clip: StrikeClip) => void): void {
-    if (['KeyW', 'KeyS', 'KeyA', 'KeyD'].some((code) => this.input.keys.has(code))) return;
+    if (
+      this.input.isActionHeld('forward') ||
+      this.input.isActionHeld('backward') ||
+      this.input.isActionHeld('left') ||
+      this.input.isActionHeld('right')
+    ) {
+      return;
+    }
     const pool = KICKS.filter((name) => name !== this.lastKick);
     const clip = pool[Math.floor(Math.random() * pool.length)];
     this.lastKick = clip;
@@ -323,10 +330,10 @@ export class PlayerSystem {
 
   updateOnFoot(delta: number, isStaggered: boolean): void {
     if (!this.group) return;
-    const left = this.input.keys.has('KeyA');
-    const right = this.input.keys.has('KeyD');
-    const forward = this.input.keys.has('KeyW') && !this.input.keys.has('KeyS');
-    const backward = this.input.keys.has('KeyS') && !this.input.keys.has('KeyW');
+    const left = this.input.isActionHeld('left');
+    const right = this.input.isActionHeld('right');
+    const forward = this.input.isActionHeld('forward') && !this.input.isActionHeld('backward');
+    const backward = this.input.isActionHeld('backward') && !this.input.isActionHeld('forward');
     const strafe = (left ? 1 : 0) - (right ? 1 : 0);
     const running = this.input.isRunHeld();
 

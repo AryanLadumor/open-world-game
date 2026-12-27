@@ -6,7 +6,7 @@ This file explains every file and folder in our game project in simple English s
 
 ## Top-Level Files
 
-- **index.html** — The main webpage people open in their browser. It holds the screen layout (the top-left status badge, the top-right multiplayer room box, the aiming crosshair, the "enter car" prompt, the bottom controls hint, and the error screen).
+- **index.html** — The main webpage people open in their browser. It holds the screen layout (the top-left status badge, the top-right mode pill and **Settings** button, the multiplayer room box, the semi-transparent Settings panel, the aiming crosshair, the "enter car" prompt, and the error screen).
 - **package.json** — The project's ID card and shortcut list. It lists the free tools our game uses (like Three.js for 3D graphics, Vite for packaging, and TypeScript for checking mistakes) and the commands to run or build the game (`dev`, `typecheck`, `build`, `start`).
 - **package-lock.json** — An automatic receipt created when installing tools. It makes sure everyone installs the exact same versions of every tool. Do not edit this by hand.
 - **tsconfig.json** — The rulebook that tells TypeScript how to check the **browser game** files for mistakes.
@@ -35,6 +35,8 @@ This file explains every file and folder in our game project in simple English s
 - **src/game/combat.ts** — Handles punching and kicking hits: checking whether a fist or foot actually reached another player without passing through a wall, sending the hit to the server, playing hit/knockdown/stumble reactions, briefly stunning the player who got hit, and showing the hit message on screen.
 - **src/game/vehicle.ts** — Everything about the Bentley car: loading and parking it, swinging the four doors open and shut, making the character's hand reach out and grab the door handle, letting up to four players sit inside (front-right drives, the others ride), driving with **W/S/A/D** without clipping through walls, showing the "Press F" prompt, and matching the car's position across players.
 - **src/game/network.ts** — Powers the multiplayer room box on screen ("Create room", "Copy invite", "Open second tab"). It sends your position/actions to the server every split second, receives the other player's updates, and notifies the server when you leave the page.
+- **src/game/settings.ts** — Stores and saves the player's personal settings in the browser automatically: mouse sensitivity, brightness, invert mouse Y, and custom keybindings (plus checks to stop two actions from sharing the same key and keeps **Q** locked).
+- **src/game/settingsMenu.ts** — Runs the semi-transparent **Settings** popup window with its two tabs (**Controls & Display** and **Keybindings**), listens for new keys or mouse buttons, shows warnings if a key is already used, handles **Esc** closing/cancelling, and runs the **Reset to defaults** button.
 
 ### `src/shared/` — Rules Shared Between Browser and Server
 

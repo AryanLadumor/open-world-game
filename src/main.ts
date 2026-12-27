@@ -6,19 +6,34 @@ import { CombatSystem } from './game/combat';
 import { InputController } from './game/input';
 import { startRoomSync } from './game/network';
 import { PlayerSystem } from './game/player';
+import { SettingsStore, formatBinding } from './game/settings';
+import { SettingsMenu } from './game/settingsMenu';
 import { VehicleSystem } from './game/vehicle';
 import { World } from './game/world';
 
-const world = new World();
+const settings = new SettingsStore();
+const world = new World(settings.values.brightness);
 const cameraRig = new CameraController(world.camera);
 const combat = new CombatSystem(world);
 const vehicle = new VehicleSystem(world);
 const clock = new THREE.Clock();
 
+settings.subscribe((next) => {
+  world.setBrightness(next.brightness);
+});
+
 let player: PlayerSystem;
 
-const input = new InputController(world.renderer.domElement, {
-  canTurnPlayer: () => Boolean(player.group) && !vehicle.ride,
+const settingsMenu = new SettingsMenu(settings, (open) => {
+  if (open) {
+    input.keys.clear();
+    if (player.isAttacking) player.cancelAttack();
+  }
+});
+
+const input = new InputController(world.renderer.domElement, settings, {
+  canTurnPlayer: () => Boolean(player.group) && !vehicle.ride && !settingsMenu.isOpen,
+  isMenuBlocking: () => settingsMenu.isOpen || settingsMenu.isListening,
   onMouseTurn: (dx) => {
     if (player.group) player.group.rotation.y -= dx * 0.0032;
   },
@@ -30,21 +45,21 @@ const input = new InputController(world.renderer.domElement, {
     if (vehicle.ride || combat.isStaggered()) return;
     player.startJump();
   },
-  onMoveKeyDown: (code) => {
+  onMoveActionDown: (action) => {
     if (
       player.isAttacking &&
       !player.isMovingAttack &&
-      ['KeyW', 'KeyS', 'KeyA', 'KeyD'].includes(code)
+      ['forward', 'backward', 'left', 'right'].includes(action)
     ) {
       player.cancelAttack();
     }
   },
-  onPrimaryClick: () => {
+  onPrimaryAttack: () => {
     if (!player.group || !world.mapLoaded) return;
     if (vehicle.ride || player.isAttacking || player.isJumping || combat.isStaggered()) return;
     player.startPunch((clip) => combat.beginMelee(clip));
   },
-  onSecondaryClick: () => {
+  onSecondaryAttack: () => {
     if (!player.group || !world.mapLoaded) return;
     if (vehicle.ride || player.isAttacking || player.isJumping || combat.isStaggered()) return;
     player.startKick((clip) => combat.beginMelee(clip));
@@ -62,6 +77,7 @@ const input = new InputController(world.renderer.domElement, {
   },
   onPointerVisibleChange: (visible) => {
     if (visible && player.isAttacking) player.cancelAttack();
+    if (!visible && settingsMenu.isOpen) settingsMenu.close();
   },
 });
 
@@ -130,6 +146,7 @@ function animate(): void {
 
   vehicle.resetGrip(player.localMeleeRig);
   const canBoard = !player.isJumping && !player.isAttacking && !combat.isStaggered();
+  const interactKeyLabel = formatBinding(settings.values.keybindings.interact);
   vehicle.updateCar(
     delta,
     player.group,
@@ -137,6 +154,7 @@ function animate(): void {
     player.currentClip,
     input.pointerVisible,
     canBoard,
+    interactKeyLabel,
     player.peers.values(),
   );
 
@@ -149,7 +167,12 @@ function animate(): void {
       player.localMeleeRig,
       player.baseAction,
       player.currentClip,
-      input.keys,
+      {
+        forward: input.isActionHeld('forward'),
+        backward: input.isActionHeld('backward'),
+        left: input.isActionHeld('left'),
+        right: input.isActionHeld('right'),
+      },
       input.pointerVisible,
       (y) => {
         player.groundY = y;

@@ -12,7 +12,7 @@ export const WORLD_CONFIG = {
   fogFar: 190,
   streetScale: 0.1,
   streetPosition: [-67, -2.15, 58.2] as const,
-  exposure: 1.35,
+  exposure: 1.0,
   shadowMapSize: 2048,
   shadowBounds: 9,
 } as const;

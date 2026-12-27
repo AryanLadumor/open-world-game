@@ -22,7 +22,7 @@ export class World {
   private readonly probeOrigin = new THREE.Vector3();
   private readonly stepDir = new THREE.Vector3();
 
-  constructor() {
+  constructor(initialBrightness: number = WORLD_CONFIG.exposure) {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(WORLD_CONFIG.skyColor);
     this.scene.fog = new THREE.Fog(WORLD_CONFIG.skyColor, WORLD_CONFIG.fogNear, WORLD_CONFIG.fogFar);
@@ -54,7 +54,7 @@ export class World {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = WORLD_CONFIG.exposure;
+    this.renderer.toneMappingExposure = initialBrightness;
 
     document.body.prepend(this.renderer.domElement);
     this.renderer.domElement.tabIndex = 0;
@@ -143,6 +143,10 @@ export class World {
       errorEl.textContent = message;
       errorEl.style.display = 'grid';
     }
+  }
+
+  setBrightness(exposure: number): void {
+    this.renderer.toneMappingExposure = exposure;
   }
 
   resize(): void {
