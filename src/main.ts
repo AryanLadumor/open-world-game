@@ -231,6 +231,7 @@ function animate(): void {
     player.baseAction,
     player.peers,
   );
+  if (player.group) world.updateSunFollow(player.group.position);
   world.renderer.render(world.scene, world.camera);
 }
 

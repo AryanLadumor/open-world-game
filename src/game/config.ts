@@ -14,7 +14,12 @@ export const WORLD_CONFIG = {
   streetPosition: [-67, -2.15, 58.2] as const,
   exposure: 1.0,
   shadowMapSize: 2048,
-  shadowBounds: 9,
+  shadowBounds: 24,
+  sunOffset: [-16, 32, 20] as const,
+  shadowNear: 1,
+  shadowFar: 120,
+  shadowBias: -0.0005,
+  shadowNormalBias: 0.03,
 } as const;
 
 // Remy's 1.38-unit model represents a 1.75 m adult.

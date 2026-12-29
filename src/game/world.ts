@@ -17,6 +17,13 @@ export class World {
   readonly colliders: THREE.Mesh[] = [];
   mapLoaded = false;
 
+  private readonly sun: THREE.DirectionalLight;
+  private readonly sunOffset = new THREE.Vector3(...WORLD_CONFIG.sunOffset);
+  private readonly sunForward = new THREE.Vector3();
+  private readonly sunRight = new THREE.Vector3();
+  private readonly sunUp = new THREE.Vector3();
+  private readonly snappedTarget = new THREE.Vector3();
+  private readonly shadowTexelSize = (WORLD_CONFIG.shadowBounds * 2) / WORLD_CONFIG.shadowMapSize;
   private readonly groundRay = new THREE.Raycaster();
   private readonly wallRay = new THREE.Raycaster();
   private readonly probeOrigin = new THREE.Vector3();
@@ -62,16 +69,25 @@ export class World {
     this.renderer.domElement.focus({ preventScroll: true });
 
     this.scene.add(new THREE.HemisphereLight('#f5ffff', '#9bb593', 2.2));
-    const sun = new THREE.DirectionalLight('#fff7df', 3.2);
-    sun.position.set(-4, 8, 5);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(WORLD_CONFIG.shadowMapSize, WORLD_CONFIG.shadowMapSize);
-    sun.shadow.camera.left = -WORLD_CONFIG.shadowBounds;
-    sun.shadow.camera.right = WORLD_CONFIG.shadowBounds;
-    sun.shadow.camera.top = WORLD_CONFIG.shadowBounds;
-    sun.shadow.camera.bottom = -WORLD_CONFIG.shadowBounds;
-    sun.shadow.normalBias = 0.02;
-    this.scene.add(sun);
+    this.sun = new THREE.DirectionalLight('#fff7df', 3.2);
+    this.sun.position.copy(this.sunOffset);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(WORLD_CONFIG.shadowMapSize, WORLD_CONFIG.shadowMapSize);
+    this.sun.shadow.camera.left = -WORLD_CONFIG.shadowBounds;
+    this.sun.shadow.camera.right = WORLD_CONFIG.shadowBounds;
+    this.sun.shadow.camera.top = WORLD_CONFIG.shadowBounds;
+    this.sun.shadow.camera.bottom = -WORLD_CONFIG.shadowBounds;
+    this.sun.shadow.camera.near = WORLD_CONFIG.shadowNear;
+    this.sun.shadow.camera.far = WORLD_CONFIG.shadowFar;
+    this.sun.shadow.bias = WORLD_CONFIG.shadowBias;
+    this.sun.shadow.normalBias = WORLD_CONFIG.shadowNormalBias;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
+
+    // Precompute light-space axes so moving the sun snaps cleanly to shadow texels.
+    this.sunForward.copy(this.sunOffset).normalize();
+    this.sunRight.crossVectors(THREE.Object3D.DEFAULT_UP, this.sunForward).normalize();
+    this.sunUp.crossVectors(this.sunForward, this.sunRight);
 
     // Enable fast BVH raycasting for street collisions and line-of-sight checks.
     THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -90,15 +106,18 @@ export class World {
         const builtGeometries = new Set<THREE.BufferGeometry>();
         street.traverse((node) => {
           if (!(node instanceof THREE.Mesh)) return;
-          node.receiveShadow = true;
           if (!builtGeometries.has(node.geometry)) {
             (node.geometry as GeometryWithBVH).computeBoundsTree?.();
             builtGeometries.add(node.geometry);
           }
           const materials = Array.isArray(node.material) ? node.material : [node.material];
+          let hasOpaqueMaterial = false;
           for (const material of materials) {
             material.side = THREE.DoubleSide;
+            if (!material.transparent) hasOpaqueMaterial = true;
           }
+          node.castShadow = hasOpaqueMaterial;
+          node.receiveShadow = true;
           this.colliders.push(node);
         });
 
@@ -147,6 +166,23 @@ export class World {
 
   setBrightness(exposure: number): void {
     this.renderer.toneMappingExposure = exposure;
+  }
+
+  updateSunFollow(target: THREE.Vector3): void {
+    const step = this.shadowTexelSize;
+    const rightCoord = Math.round(target.dot(this.sunRight) / step) * step;
+    const upCoord = Math.round(target.dot(this.sunUp) / step) * step;
+    const forwardCoord = target.dot(this.sunForward);
+
+    this.snappedTarget
+      .set(0, 0, 0)
+      .addScaledVector(this.sunRight, rightCoord)
+      .addScaledVector(this.sunUp, upCoord)
+      .addScaledVector(this.sunForward, forwardCoord);
+
+    this.sun.target.position.copy(this.snappedTarget);
+    this.sun.position.copy(this.snappedTarget).add(this.sunOffset);
+    this.sun.target.updateMatrixWorld();
   }
 
   resize(): void {
