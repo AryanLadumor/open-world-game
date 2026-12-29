@@ -29,7 +29,8 @@ This file explains every file and folder in our game project in simple English s
 - **src/game/config.ts** — The control panel of numbers and labels. Holds speeds (walk, run, backward, jump), camera distance/angle, character turn angle, where the Bentley parks, file paths for the 3D models, animation speeds, and the friendly status messages shown on screen.
 - **src/game/world.ts** — Sets up the 3D stage: the sky, fog, lights, shadows, and the screen renderer. It loads the West Street map and answers basic questions like "where is the ground here?" and "is there a wall blocking this step?"
 - **src/game/input.ts** — Listens to everything the player presses or moves: keyboard keys, mouse movement, mouse clicks, scroll wheel zoom, toggling the mouse pointer with **Q**, and locking the mouse pointer inside the window while playing.
-- **src/game/animations.ts** — Prepares the character's movement clips so they play cleanly. It stops animations from sliding the character sideways unexpectedly, creates a relaxed passenger pose from the driving pose, and splits the upper body from the legs so you can punch while walking or running.
+- **src/game/animations.ts** — Prepares the character's movement clips so they play cleanly. It loads and adapts the extra Mixamo movement clips (`StartWalking`, `StopWalking`, `RunToStop`, `WalkingBackward`) onto Remy's skeleton with flat feet and smooth blends, builds a relaxed passenger pose, and splits the upper body from the legs so you can punch while moving.
+- **src/game/locomotion.ts** — Reusable smooth ground movement math (soft acceleration, coasting to a stop, curved direction changes, wall/car sliding, and matching leg playback speed to ground speed so feet don't slip). Built so your player, other players, and future NPCs can all share the exact same smooth movement.
 - **src/game/player.ts** — Handles both *your* character (Remy) and *other players* in the room: loading the 3D model, walking/running/jumping, starting punches and kicks, switching animations smoothly, placing Player 2 at the second spawn spot, and drawing the floating "Player 1 / Player 2" name tag.
 - **src/game/camera.ts** — Controls the camera floating behind your shoulder. It follows smoothly, shifts slightly to the right so you can see ahead, pulls closer automatically if a wall gets behind you, and hides the crosshair when you're in a car or free-look mode.
 - **src/game/combat.ts** — Handles punching and kicking hits: checking whether a fist or foot actually reached another player without passing through a wall, sending the hit to the server, playing hit/knockdown/stumble reactions, briefly stunning the player who got hit, and showing the hit message on screen.
@@ -56,6 +57,14 @@ This file explains every file and folder in our game project in simple English s
 - **public/assets/west_street.glb** — The 3D model of the street map (roads, buildings, sidewalks).
 - **public/assets/remy.glb** — The 3D model of the Remy character along with all of his animations (walk, run, jump, punches, kicks, hit reactions, entering/driving/exiting the car).
 - **public/assets/bentley.glb** — The 3D model of the Bentley car, including its four separate doors.
+- **public/assets/animations/** — Extra Mixamo movement animation files (downloaded without skin) loaded onto Remy and future characters:
+  - **StartWalking.fbx** — Soft first step when starting to walk forward from standing still.
+  - **StopWalking.fbx** — Natural foot-plant stop when releasing the walk key.
+  - **RunToStop.fbx** — Natural braking step when stopping from a forward run.
+  - **WalkingBackward.fbx** — Dedicated calm backward walking loop (replaces the old slowed-down backward run).
+  - **FlyingKneePunch.fbx** — Flying knee leap & follow-up punch combo triggered with **W + Shift + E** (rebindable as Special attack in Settings).
+  - **KickToTheGroin.fbx** — Hit reaction played when a normal kick lands on the stomach, lower torso, or legs.
+  - **StandingUp.fbx** — Stand-up clip automatically aligned and stitched onto the end of **KickToTheGroin** so the character falls and stands back up seamlessly in one motion.
 
 ---
 

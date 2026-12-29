@@ -49,6 +49,7 @@ const input = new InputController(world.renderer.domElement, settings, {
     if (
       player.isAttacking &&
       !player.isMovingAttack &&
+      player.currentClip !== 'FlyingKneePunch' &&
       ['forward', 'backward', 'left', 'right'].includes(action)
     ) {
       player.cancelAttack();
@@ -63,6 +64,11 @@ const input = new InputController(world.renderer.domElement, settings, {
     if (!player.group || !world.mapLoaded) return;
     if (vehicle.ride || player.isAttacking || player.isJumping || combat.isStaggered()) return;
     player.startKick((clip) => combat.beginMelee(clip));
+  },
+  onSpecialAttack: () => {
+    if (!player.group || !world.mapLoaded) return;
+    if (vehicle.ride || player.isAttacking || player.isJumping || combat.isStaggered()) return;
+    player.startSpecialAttack((clip) => combat.beginMelee(clip));
   },
   onInteractKey: () => {
     const canBoard = !player.isJumping && !player.isAttacking && !combat.isStaggered();
@@ -159,6 +165,7 @@ function animate(): void {
   );
 
   if (player.group && vehicle.ride) {
+    player.resetMovement();
     player.mixer?.update(delta);
     vehicle.updateRide(
       delta,

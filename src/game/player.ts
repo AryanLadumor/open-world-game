@@ -1,20 +1,30 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { meleeRig, reactionClips, type MeleeRig } from '../shared/melee';
+import { flyingKneeDistance, meleeRig, reactionClips, type MeleeRig } from '../shared/melee';
 import type { PeerInfo, PlayerSlot, SeatId, StrikeClip } from '../shared/types';
-import { createCharacterAnimations, normalizeRemyClips, type CharacterAnimationSet } from './animations';
+import {
+  TRANSITION_CLIPS_LIST,
+  createCharacterAnimations,
+  loadExtraMixamoClips,
+  normalizeRemyClips,
+  type CharacterAnimationSet,
+} from './animations';
 import {
   ASSET_PATHS,
   CLIP_SPEEDS,
   KICKS,
   MOVEMENT_CONFIG,
   MOVING_PUNCHES,
+  NATURAL_CLIP_SPEEDS,
   PLAYER_HEIGHT,
+  SPECIAL_ATTACKS,
   STANDING_PUNCHES,
   STATE_LABELS,
+  TRANSITION_CLIPS,
 } from './config';
 import type { InputController } from './input';
+import { LocomotionController, matchClipTimeScale } from './locomotion';
 import type { World } from './world';
 
 export interface RemotePeer extends CharacterAnimationSet {
@@ -30,6 +40,7 @@ export interface RemotePeer extends CharacterAnimationSet {
 }
 
 const LOCOMOTION_REGEX = /^(Lower)?(Walk|Run|Strafe|Backward)(Left|Right|Backward)?$/;
+const TRANSITION_SET: ReadonlySet<string> = new Set(TRANSITION_CLIPS_LIST);
 
 function createPlayerLabel(slot: PlayerSlot): THREE.Sprite {
   const canvas = document.createElement('canvas');
@@ -70,7 +81,7 @@ function applyRemoteAction(
           clipName?.startsWith('Lower') ||
           current?.getClip().name.startsWith('Lower')
         ? 0.12
-        : 0.24;
+        : 0.22;
 
   if (nextAction && clipName) {
     nextAction
@@ -106,14 +117,21 @@ export class PlayerSystem {
   placedInSlot = false;
 
   readonly peers = new Map<string, RemotePeer>();
+  readonly locomotion = new LocomotionController(MOVEMENT_CONFIG);
 
   private readonly stateLabel = document.getElementById('state');
   private readonly forward = new THREE.Vector3();
   private readonly sideAxis = new THREE.Vector3();
+  private readonly desiredDir = new THREE.Vector3();
+  private readonly lungeStep = new THREE.Vector3();
 
   private remyTemplate: THREE.Object3D | null = null;
   private animations: THREE.AnimationClip[] = [];
   private lastKick: StrikeClip | '' = '';
+  private lastWasPureForward = false;
+  private lastWasRunning = false;
+  private lungeActive = false;
+  private lungeDistance = 0;
   private jumpElapsed = 0;
   private jumpDuration = 1;
   private jumpHeight = 0;
@@ -130,7 +148,7 @@ export class PlayerSystem {
   ): void {
     new GLTFLoader().load(
       ASSET_PATHS.remy,
-      (gltf) => {
+      async (gltf) => {
         const model = gltf.scene;
         const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
         const scale = PLAYER_HEIGHT / Math.max(size.y, 0.01);
@@ -157,8 +175,9 @@ export class PlayerSystem {
         this.world.scene.add(root);
 
         normalizeRemyClips(gltf.animations);
+        const extraClips = await loadExtraMixamoClips(model, gltf.animations);
+        this.animations = [...gltf.animations, ...extraClips];
         this.remyTemplate = cloneSkinned(model);
-        this.animations = gltf.animations;
 
         const animSet = createCharacterAnimations(model, this.animations);
         this.mixer = animSet.mixer;
@@ -176,10 +195,14 @@ export class PlayerSystem {
             if (this.group) this.group.position.y = this.groundY;
           } else if (
             MOVING_PUNCHES.some((name) => finishedAction === this.attackActions[name]) ||
-            [...STANDING_PUNCHES, ...KICKS].some((name) => finishedAction === this.actions[name])
+            [...STANDING_PUNCHES, ...KICKS, ...SPECIAL_ATTACKS].some(
+              (name) => finishedAction === this.actions[name],
+            )
           ) {
             if (!this.isAttacking) return;
             this.isAttacking = false;
+            this.lungeActive = false;
+            this.lungeDistance = 0;
             if (this.isMovingAttack) finishedAction.fadeOut(0.12);
             this.isMovingAttack = false;
           } else {
@@ -200,6 +223,14 @@ export class PlayerSystem {
     );
   }
 
+  resetMovement(): void {
+    this.locomotion.reset();
+    this.lastWasPureForward = false;
+    this.lastWasRunning = false;
+    this.lungeActive = false;
+    this.lungeDistance = 0;
+  }
+
   getDesiredLocomotion(): string {
     const left = this.input.isActionHeld('left');
     const right = this.input.isActionHeld('right');
@@ -216,7 +247,7 @@ export class PlayerSystem {
     return 'Idle';
   }
 
-  setBaseAction(name: string, restart = false): void {
+  setBaseAction(name: string, restart = false, startTime = 0, customFade?: number): void {
     const next = this.actions[name];
     if ((this.currentClip === name && !restart) || !next) return;
 
@@ -234,14 +265,20 @@ export class PlayerSystem {
       .play();
     if (matchPhase) {
       next.time = phase * next.getClip().duration;
+    } else if (startTime > 0) {
+      next.time = THREE.MathUtils.clamp(startTime, 0, next.getClip().duration);
     }
 
     if (this.baseAction && this.baseAction !== next) {
-      const fade = reactionClips.includes(name)
-        ? 0.09
-        : name.startsWith('Lower') || this.currentClip.startsWith('Lower')
-          ? 0.12
-          : 0.24;
+      const fade =
+        customFade ??
+        (reactionClips.includes(name)
+          ? 0.09
+          : name.startsWith('Lower') || this.currentClip.startsWith('Lower')
+            ? 0.12
+            : TRANSITION_SET.has(name) || TRANSITION_SET.has(this.currentClip)
+              ? 0.2
+              : 0.24);
       this.baseAction.crossFadeTo(next, fade, false);
     }
 
@@ -308,9 +345,27 @@ export class PlayerSystem {
     this.setBaseAction(clip);
   }
 
+  startSpecialAttack(beginMelee: (clip: StrikeClip) => void): void {
+    // Only activates when running straight forward (Forward + Run + Special key).
+    const forward = this.input.isActionHeld('forward') && !this.input.isActionHeld('backward');
+    const strafe = this.input.isActionHeld('left') || this.input.isActionHeld('right');
+    if (!forward || strafe || !this.input.isRunHeld() || !this.actions.FlyingKneePunch) return;
+
+    this.locomotion.reset();
+    this.activeAttackClip = 'FlyingKneePunch';
+    this.isAttacking = true;
+    this.isMovingAttack = false;
+    this.lungeActive = true;
+    this.lungeDistance = 0;
+    beginMelee('FlyingKneePunch');
+    this.setBaseAction('FlyingKneePunch', true, 0, 0.14);
+  }
+
   cancelAttack(): void {
     if (!this.isAttacking) return;
     this.isAttacking = false;
+    this.lungeActive = false;
+    this.lungeDistance = 0;
     if (this.isMovingAttack) this.overlayAction?.fadeOut(0.12);
     this.isMovingAttack = false;
     this.setBaseAction(this.getDesiredLocomotion());
@@ -328,6 +383,97 @@ export class PlayerSystem {
     this.placedInSlot = true;
   }
 
+  private updateLocomotionClip(
+    hasInput: boolean,
+    isPureForwardWalk: boolean,
+    running: boolean,
+    desired: string,
+    currentSpeed: number,
+  ): void {
+    const clipTime = this.baseAction?.time ?? 0;
+
+    if (hasInput) {
+      const isPureForward = isPureForwardWalk || (running && desired === 'Run');
+      this.lastWasPureForward = isPureForward;
+      this.lastWasRunning = running && desired === 'Run';
+
+      if (this.currentClip === 'StartWalking') {
+        if (isPureForwardWalk && clipTime < TRANSITION_CLIPS.startWalkExit) {
+          return;
+        }
+        this.setBaseAction(desired, false, 0, 0.24);
+        return;
+      }
+
+      if (
+        isPureForwardWalk &&
+        this.actions.StartWalking &&
+        currentSpeed < 0.45 &&
+        (this.currentClip === 'Idle' ||
+          this.currentClip === 'TurnLeft' ||
+          this.currentClip === 'TurnRight' ||
+          this.currentClip === 'StopWalking' ||
+          this.currentClip === 'RunToStop')
+      ) {
+        this.setBaseAction('StartWalking', false, TRANSITION_CLIPS.startWalkEntry, 0.18);
+        return;
+      }
+
+      this.setBaseAction(desired);
+      return;
+    }
+
+    // No movement keys held: play smooth stopping transition clips where appropriate.
+    if (this.currentClip === 'StartWalking') {
+      if (clipTime >= 0.85 && this.actions.StopWalking) {
+        this.setBaseAction('StopWalking', false, TRANSITION_CLIPS.stopWalkEntry, 0.2);
+      } else {
+        this.setBaseAction(desired, false, 0, 0.22);
+      }
+      return;
+    }
+
+    if (this.currentClip === 'RunToStop') {
+      if (clipTime >= TRANSITION_CLIPS.runToStopExit) {
+        this.setBaseAction('Idle', false, 0, 0.26);
+      }
+      return;
+    }
+
+    if (this.currentClip === 'StopWalking') {
+      if (clipTime >= TRANSITION_CLIPS.stopWalkExit) {
+        this.setBaseAction('Idle', false, 0, 0.25);
+      }
+      return;
+    }
+
+    if (
+      (this.currentClip === 'Run' || (this.lastWasRunning && currentSpeed > 2.0)) &&
+      this.lastWasPureForward &&
+      this.actions.RunToStop
+    ) {
+      this.lastWasRunning = false;
+      this.lastWasPureForward = false;
+      this.setBaseAction('RunToStop', false, TRANSITION_CLIPS.runToStopEntry, 0.16);
+      return;
+    }
+
+    if (
+      this.currentClip === 'Walk' &&
+      this.lastWasPureForward &&
+      currentSpeed > 0.5 &&
+      this.actions.StopWalking
+    ) {
+      this.lastWasPureForward = false;
+      this.setBaseAction('StopWalking', false, TRANSITION_CLIPS.stopWalkEntry, 0.22);
+      return;
+    }
+
+    this.lastWasPureForward = false;
+    this.lastWasRunning = false;
+    this.setBaseAction(desired);
+  }
+
   updateOnFoot(delta: number, isStaggered: boolean): void {
     if (!this.group) return;
     const left = this.input.isActionHeld('left');
@@ -336,13 +482,15 @@ export class PlayerSystem {
     const backward = this.input.isActionHeld('backward') && !this.input.isActionHeld('forward');
     const strafe = (left ? 1 : 0) - (right ? 1 : 0);
     const running = this.input.isRunHeld();
+    const hasInput = Boolean(forward || backward || strafe);
+    const isPureForwardWalk = forward && !backward && !strafe && !running;
 
-    if (this.isAttacking && this.isMovingAttack && !forward && !backward && !strafe) {
+    if (this.isAttacking && this.isMovingAttack && !hasInput) {
       this.cancelAttack();
     }
-    if (!this.isJumping && !isStaggered && (!this.isAttacking || this.isMovingAttack)) {
-      const desired = this.getDesiredLocomotion();
-      this.setBaseAction(this.isAttacking && this.isMovingAttack ? `Lower${desired}` : desired);
+
+    if (isStaggered) {
+      this.resetMovement();
     }
 
     if (this.isJumping) {
@@ -352,28 +500,73 @@ export class PlayerSystem {
     const jumpOffset = this.isJumping ? this.jumpHeight * Math.sin(Math.PI * jumpProgress) : 0;
     this.group.position.y = this.groundY + jumpOffset;
 
-    if ((forward || backward || strafe) && this.world.mapLoaded && !isStaggered) {
+    let currentSpeed = this.locomotion.horizontalSpeed;
+    if (this.lungeActive && this.isAttacking && this.currentClip === 'FlyingKneePunch' && this.baseAction) {
+      if (this.world.mapLoaded && !isStaggered) {
+        const traveled = flyingKneeDistance(this.baseAction.time);
+        const stepDist = traveled - this.lungeDistance;
+        this.lungeDistance = traveled;
+        if (stepDist > 0) {
+          this.forward.set(Math.sin(this.group.rotation.y), 0, Math.cos(this.group.rotation.y));
+          this.lungeStep.copy(this.forward).multiplyScalar(stepDist);
+          const nextX = this.group.position.x + this.lungeStep.x;
+          const nextZ = this.group.position.z + this.lungeStep.z;
+          const ground = this.world.findGroundHeight(nextX, nextZ, this.groundY);
+          if (ground !== undefined && this.world.canStepHorizontally(this.group.position, this.lungeStep)) {
+            this.group.position.x = nextX;
+            this.group.position.z = nextZ;
+            this.groundY = THREE.MathUtils.lerp(this.groundY, ground, Math.min(1, delta * 12));
+            this.group.position.y = this.groundY + jumpOffset;
+          }
+        }
+      }
+      currentSpeed = 0;
+    } else if (this.world.mapLoaded && !isStaggered) {
       this.forward.set(Math.sin(this.group.rotation.y), 0, Math.cos(this.group.rotation.y));
       this.sideAxis.set(Math.cos(this.group.rotation.y), 0, -Math.sin(this.group.rotation.y));
-      const speed = running
-        ? MOVEMENT_CONFIG.runSpeed
-        : backward
-          ? MOVEMENT_CONFIG.backwardSpeed
-          : MOVEMENT_CONFIG.walkSpeed;
-      const step = this.forward
-        .multiplyScalar(forward ? 1 : backward ? -1 : 0)
-        .addScaledVector(this.sideAxis, strafe)
-        .normalize()
-        .multiplyScalar(speed * delta);
-      const nextX = this.group.position.x + step.x;
-      const nextZ = this.group.position.z + step.z;
-      const ground = this.world.findGroundHeight(nextX, nextZ, this.groundY);
-      if (ground !== undefined && this.world.canStepHorizontally(this.group.position, step)) {
-        this.group.position.x = nextX;
-        this.group.position.z = nextZ;
-        this.groundY = THREE.MathUtils.lerp(this.groundY, ground, Math.min(1, delta * 12));
-        this.group.position.y = this.groundY + jumpOffset;
+      this.desiredDir
+        .set(0, 0, 0)
+        .addScaledVector(this.forward, forward ? 1 : backward ? -1 : 0)
+        .addScaledVector(this.sideAxis, strafe);
+
+      const targetSpeed = hasInput
+        ? this.locomotion.targetSpeedFor(Number(forward), Number(backward), strafe, running)
+        : 0;
+
+      const result = this.locomotion.step(
+        delta,
+        this.group.position,
+        this.groundY,
+        this.desiredDir,
+        targetSpeed,
+        running,
+        hasInput,
+        (origin, step) => this.world.canStepHorizontally(origin, step),
+        (x, z, y) => this.world.findGroundHeight(x, z, y),
+      );
+      this.groundY = result.groundY;
+      currentSpeed = result.speed;
+      this.group.position.y = this.groundY + jumpOffset;
+    }
+
+    if (!this.isJumping && !isStaggered) {
+      const desired = this.getDesiredLocomotion();
+      if (this.isAttacking && this.isMovingAttack) {
+        this.setBaseAction(`Lower${desired}`);
+      } else if (!this.isAttacking) {
+        this.updateLocomotionClip(hasInput, isPureForwardWalk, running, desired, currentSpeed);
       }
+    }
+
+    // Match leg playback speed to actual ground speed so feet stay planted on the street.
+    if (this.baseAction && LOCOMOTION_REGEX.test(this.currentClip)) {
+      const matched = matchClipTimeScale(
+        this.currentClip,
+        currentSpeed,
+        NATURAL_CLIP_SPEEDS,
+        CLIP_SPEEDS[this.currentClip] ?? 1,
+      );
+      this.baseAction.setEffectiveTimeScale(matched);
     }
 
     if (this.isJumping && this.jumpElapsed >= this.jumpDuration) {

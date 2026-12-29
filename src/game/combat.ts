@@ -34,6 +34,8 @@ export class CombatSystem {
   private readonly meleeRay = new THREE.Raycaster();
   private readonly previousLimb = new THREE.Vector3();
   private readonly currentLimb = new THREE.Vector3();
+  private readonly previousSecondaryLimb = new THREE.Vector3();
+  private readonly currentSecondaryLimb = new THREE.Vector3();
   private readonly sweepStart = new THREE.Vector3();
   private readonly sweepEnd = new THREE.Vector3();
   private readonly wallOrigin = new THREE.Vector3();
@@ -95,42 +97,52 @@ export class CombatSystem {
     const { clip, previousTime } = this.activeMelee;
     const strike = strikes[clip];
     const bone = localRig.bones.get(strike.limb);
+    const secondaryBone = strike.secondaryLimb ? localRig.bones.get(strike.secondaryLimb) : undefined;
     const time = (isMovingAttack ? attackAction : baseAction)?.time ?? -1;
     if (!bone || time < 0 || (previousTime !== null && previousTime > strike.end)) return;
 
     bone.getWorldPosition(this.currentLimb);
     if (previousTime === null) this.previousLimb.copy(this.currentLimb);
+    if (secondaryBone) {
+      secondaryBone.getWorldPosition(this.currentSecondaryLimb);
+      if (previousTime === null) this.previousSecondaryLimb.copy(this.currentSecondaryLimb);
+    }
 
     if (time >= strike.start && time >= (previousTime ?? 0)) {
       const start = previousTime ?? time;
       const elapsed = Math.max(0.00001, time - start);
-      this.sweepStart
-        .copy(this.previousLimb)
-        .lerp(this.currentLimb, THREE.MathUtils.clamp((strike.start - start) / elapsed, 0, 1));
-      this.sweepEnd
-        .copy(this.previousLimb)
-        .lerp(this.currentLimb, THREE.MathUtils.clamp((strike.end - start) / elapsed, 0, 1));
+      const tStart = THREE.MathUtils.clamp((strike.start - start) / elapsed, 0, 1);
+      const tEnd = THREE.MathUtils.clamp((strike.end - start) / elapsed, 0, 1);
 
-      for (const [id, peer] of peers) {
-        if (playerRoot.position.distanceToSquared(peer.group.position) > 4) continue;
-        peer.group.updateWorldMatrix(true, true);
-        const contact = sweepHit(this.sweepStart, this.sweepEnd, strike.radius, peer.meleeRig.volumes);
-        if (contact && this.lineClear(playerRoot.position, peer.group.position, contact.y)) {
-          this.pendingContact = {
-            id: ++this.contactSequence,
-            target: id,
-            clip,
-            zone: contact.zone,
-            time: THREE.MathUtils.clamp(time, strike.start, strike.end),
-          };
-          this.activeMelee = null;
-          return;
+      const checkSweep = (from: THREE.Vector3, to: THREE.Vector3): boolean => {
+        this.sweepStart.copy(from).lerp(to, tStart);
+        this.sweepEnd.copy(from).lerp(to, tEnd);
+        for (const [id, peer] of peers) {
+          if (playerRoot.position.distanceToSquared(peer.group.position) > 4.5) continue;
+          peer.group.updateWorldMatrix(true, true);
+          const contact = sweepHit(this.sweepStart, this.sweepEnd, strike.radius, peer.meleeRig.volumes);
+          if (contact && this.lineClear(playerRoot.position, peer.group.position, contact.y)) {
+            this.pendingContact = {
+              id: ++this.contactSequence,
+              target: id,
+              clip,
+              zone: contact.zone,
+              time: THREE.MathUtils.clamp(time, strike.start, strike.end),
+            };
+            this.activeMelee = null;
+            return true;
+          }
         }
-      }
+        return false;
+      };
+
+      if (checkSweep(this.previousLimb, this.currentLimb)) return;
+      if (secondaryBone && checkSweep(this.previousSecondaryLimb, this.currentSecondaryLimb)) return;
     }
 
     this.activeMelee.previousTime = time;
     this.previousLimb.copy(this.currentLimb);
+    if (secondaryBone) this.previousSecondaryLimb.copy(this.currentSecondaryLimb);
   }
 
   receiveImpact(

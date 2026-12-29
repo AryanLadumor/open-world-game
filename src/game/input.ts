@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAMERA_CONFIG } from './config';
+import { CAMERA_CONFIG, MOVEMENT_CONFIG } from './config';
 import { PROTECTED_KEY, type BindableAction, type SettingsStore } from './settings';
 
 export interface InputCallbacks {
@@ -10,6 +10,7 @@ export interface InputCallbacks {
   onMoveActionDown(action: BindableAction, isRepeat: boolean): void;
   onPrimaryAttack(): void;
   onSecondaryAttack(): void;
+  onSpecialAttack(): void;
   onInteractKey(): void;
   onPointerVisibleChange(visible: boolean): void;
 }
@@ -32,6 +33,9 @@ export class InputController {
   turnAnimUntil = 0;
 
   private isOrbitDragging = false;
+  private turnAccumRad = 0;
+  private lastTurnEventAt = 0;
+  private readonly turnThresholdRad = (MOVEMENT_CONFIG.turnAnimThresholdDeg * Math.PI) / 180;
   private readonly pointerLabel = document.getElementById('pointer');
 
   constructor(
@@ -64,6 +68,8 @@ export class InputController {
     } else {
       this.keys.clear();
       this.turnAnimUntil = 0;
+      this.turnAccumRad = 0;
+      this.lastTurnEventAt = 0;
     }
 
     document.body.classList.toggle('pointer-visible', visible);
@@ -89,9 +95,35 @@ export class InputController {
   private applyHorizontalTurn(deltaX: number): void {
     if (!deltaX || !this.callbacks.canTurnPlayer()) return;
     const clamped = THREE.MathUtils.clamp(deltaX, -80, 80);
-    this.callbacks.onMouseTurn(clamped * this.settings.values.mouseSensitivity);
-    this.turnDirection = clamped < 0 ? 1 : -1;
-    this.turnAnimUntil = performance.now() + 200;
+    const scaledDx = clamped * this.settings.values.mouseSensitivity;
+    this.callbacks.onMouseTurn(scaledDx);
+
+    // Ignore tiny mouse jitters when deciding whether to play TurnLeft / TurnRight.
+    if (Math.abs(clamped) < 2) return;
+
+    const now = performance.now();
+    if (now - this.lastTurnEventAt > MOVEMENT_CONFIG.turnAnimResetMs) {
+      this.turnAccumRad = 0;
+    }
+    this.lastTurnEventAt = now;
+
+    // Accumulate signed yaw in radians (positive deltaX turns right / negative yaw).
+    const deltaRad = -scaledDx * 0.0032;
+    if (this.turnAccumRad !== 0 && Math.sign(deltaRad) !== Math.sign(this.turnAccumRad)) {
+      this.turnAccumRad = 0;
+    }
+    this.turnAccumRad += deltaRad;
+
+    const dir = deltaRad > 0 ? 1 : -1;
+    const animActive = now < this.turnAnimUntil;
+    if (Math.abs(this.turnAccumRad) >= this.turnThresholdRad) {
+      this.turnDirection = dir;
+      this.turnAnimUntil = now + MOVEMENT_CONFIG.turnAnimHoldMs;
+      this.turnAccumRad = 0;
+    } else if (animActive && dir === this.turnDirection && Math.abs(deltaRad) > 0.01) {
+      // Keep an active intentional turn playing smoothly without flickering back to Idle.
+      this.turnAnimUntil = now + MOVEMENT_CONFIG.turnAnimHoldMs;
+    }
   }
 
   private triggerActionDown(code: string, isRepeat: boolean, fromMouse: boolean): boolean {
@@ -125,6 +157,15 @@ export class InputController {
         if (fromMouse) this.canvas.focus({ preventScroll: true });
         this.requestPointerLock();
         this.callbacks.onSecondaryAttack();
+      }
+      return true;
+    }
+
+    if (action === 'special') {
+      if (!isRepeat) {
+        if (fromMouse) this.canvas.focus({ preventScroll: true });
+        this.requestPointerLock();
+        this.callbacks.onSpecialAttack();
       }
       return true;
     }

@@ -9,7 +9,8 @@ export type BindableAction =
   | 'jump'
   | 'interact'
   | 'punch'
-  | 'kick';
+  | 'kick'
+  | 'special';
 
 export type Keybindings = Record<BindableAction, string>;
 
@@ -35,6 +36,7 @@ export const BINDABLE_ACTIONS: readonly ActionMeta[] = [
   { action: 'interact', label: 'Enter / Exit car' },
   { action: 'punch', label: 'Punch' },
   { action: 'kick', label: 'Kick' },
+  { action: 'special', label: 'Special attack (with Forward + Run)' },
 ];
 
 export const DEFAULT_KEYBINDINGS: Readonly<Keybindings> = {
@@ -47,6 +49,7 @@ export const DEFAULT_KEYBINDINGS: Readonly<Keybindings> = {
   interact: 'KeyF',
   punch: 'Mouse0',
   kick: 'Mouse2',
+  special: 'KeyE',
 };
 
 export const SETTINGS_LIMITS = {

@@ -9,7 +9,8 @@ export type StrikeClip =
   | 'MovePunchB'
   | 'MovePunchC'
   | 'Kick'
-  | 'RoundhouseKick';
+  | 'RoundhouseKick'
+  | 'FlyingKneePunch';
 
 export type PlayerSlot = 1 | 2;
 

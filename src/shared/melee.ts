@@ -2,6 +2,7 @@ import type { ReactionZone, StrikeClip } from './types.js';
 
 export interface StrikeConfig {
   limb: string;
+  secondaryLimb?: string;
   start: number;
   end: number;
   radius: number;
@@ -61,6 +62,15 @@ export const strikes: Readonly<Record<StrikeClip, StrikeConfig>> = Object.freeze
   MovePunchC: { limb: 'LeftHandMiddle2', start: 0.45, end: 0.65, radius: 0.075, reach: 0.96 },
   Kick: { limb: 'LeftToeBase', start: 1.10, end: 1.43, radius: 0.10, reach: 1.03, kick: true },
   RoundhouseKick: { limb: 'RightToeBase', start: 0.90, end: 1.33, radius: 0.10, reach: 1.48, kick: true },
+  FlyingKneePunch: {
+    limb: 'RightLeg',
+    secondaryLimb: 'LeftHandMiddle2',
+    start: 0.70,
+    end: 1.70,
+    radius: 0.14,
+    reach: 1.65,
+    kick: true,
+  },
 });
 
 export const reactions: Readonly<Record<ReactionZone, ReactionConfig>> = Object.freeze({
@@ -79,6 +89,15 @@ export const knockdown: Readonly<ReactionConfig> = Object.freeze({
   impulse: 1.15,
 });
 
+// Includes fall, ground pain hold, and aligned stand-up animation stitched from StandingUp.fbx.
+export const kickToTheGroin: Readonly<ReactionConfig> = Object.freeze({
+  clip: 'KickToTheGroin',
+  label: 'Groin hit',
+  stun: 310,
+  durationMs: 6717,
+  impulse: 0.85,
+});
+
 export const backHeadHit: Readonly<ReactionConfig> = Object.freeze({
   clip: 'BackHeadHit',
   label: 'Hit from behind',
@@ -89,6 +108,7 @@ export const backHeadHit: Readonly<ReactionConfig> = Object.freeze({
 export const reactionClips: readonly string[] = [
   ...Object.values(reactions),
   knockdown,
+  kickToTheGroin,
   backHeadHit,
 ].map((reaction) => reaction.clip);
 
@@ -98,9 +118,22 @@ export function reactionForHit(
   rearImpact = false,
 ): ReactionConfig {
   if (rearImpact && (zone === 'head' || strikes[strike]?.kick)) return backHeadHit;
-  return strikes[strike]?.kick && (zone === 'leg' || zone === 'stomach')
-    ? knockdown
-    : reactions[zone];
+  // Flying Knee Punch uses the full fall-down Knockdown reaction.
+  if (strike === 'FlyingKneePunch') return knockdown;
+  // Normal kicks to the stomach / lower torso / legs trigger Kick To The Groin.
+  if (strikes[strike]?.kick && (zone === 'stomach' || zone === 'leg')) return kickToTheGroin;
+  return reactions[zone];
+}
+
+// Forward travel sampled from FlyingKneePunch.fbx at eleven equally spaced times (in game units).
+const flyingKneeTravel = [0, 0.632, 1.266, 1.619, 1.965, 2.204, 2.441, 2.65, 2.634, 2.639, 2.986];
+const flyingKneeDuration = 2.667;
+
+export function flyingKneeDistance(time: number): number {
+  const frame = Math.max(0, Math.min(10, (time / flyingKneeDuration) * 10));
+  const low = Math.floor(frame);
+  const high = Math.min(low + 1, 10);
+  return flyingKneeTravel[low] + (flyingKneeTravel[high] - flyingKneeTravel[low]) * (frame - low);
 }
 
 // Forward travel sampled from the FBX at eleven equally spaced times.
